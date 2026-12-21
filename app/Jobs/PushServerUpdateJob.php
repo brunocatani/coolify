@@ -276,8 +276,9 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
             }
             $labels = collect(data_get($container, 'labels'));
             $coolify_managed = $labels->has('coolify.managed');
+            $hostCheckoutApp = ! $coolify_managed ? resolveHostCheckoutApplication($this->applications, $labels) : null;
 
-            if (! $coolify_managed) {
+            if (! $coolify_managed && ! $hostCheckoutApp) {
                 continue;
             }
             if (filter_var($labels->get('com.docker.compose.oneoff'), FILTER_VALIDATE_BOOLEAN)) {
@@ -290,8 +291,8 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
                 $this->logDrainContainerLabels = $labels->all();
             }
             // Containers are matched by owner UUID; numeric ids differ between instances.
-            if (isContainerOfType($labels, 'application')) {
-                $applicationId = resolveContainerApplicationId($this->server, $this->applications, $labels, $foreignApplicationIdsByUuid);
+            if (isContainerOfType($labels, 'application') || $hostCheckoutApp) {
+                $applicationId = $hostCheckoutApp?->id ?? resolveContainerApplicationId($this->server, $this->applications, $labels, $foreignApplicationIdsByUuid);
                 if ($applicationId === null) {
                     continue;
                 }
@@ -455,6 +456,7 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
                     'last_restart_at',
                     'last_restart_type',
                 ])
+                ->with('settings:id,application_id,host_checkout_path')
                 ->withCount('additional_servers')
                 ->where(fn ($query) => $this->scopeDestination($query, $standaloneDockerIds, $swarmDockerIds))
                 ->get()

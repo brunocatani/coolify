@@ -92,6 +92,28 @@ function containerOwnerUuid(Collection|array|string $labels, string $type): ?str
 }
 
 /**
+ * Match a container started directly from a host git checkout via Docker Compose's
+ * `com.docker.compose.project.working_dir` label.
+ */
+function resolveHostCheckoutApplication(Collection $applications, Collection|array|string $labels): ?Application
+{
+    $labels = is_string($labels) ? format_docker_labels_to_json($labels) : collect($labels);
+    $workingDir = rtrim(trim((string) $labels->get('com.docker.compose.project.working_dir')), '/');
+    if ($workingDir === '') {
+        return null;
+    }
+
+    return $applications->first(function ($resource) use ($workingDir): bool {
+        if (! $resource instanceof Application) {
+            return false;
+        }
+        $configured = rtrim(trim((string) $resource->settings?->host_checkout_path), '/');
+
+        return $configured !== '' && $configured === $workingDir;
+    });
+}
+
+/**
  * Resource that owns a container, from the given candidates, by UUID label or compose project /
  * stack namespace (see containerOwnerUuid()). Some older application containers have another
  * compose project: the deployment directory (before mid-2024, or a custom Compose start command
@@ -112,15 +134,25 @@ function resolveContainerOwner(Collection $resources, Collection|array|string $l
 
     $uuid = containerOwnerUuid($labels, $type);
     $owner = $uuid ? $resources->firstWhere('uuid', $uuid) : null;
-    if ($owner || $type !== 'application' || filled($labels->get('coolify.applicationUuid')) || ! $labels->has('coolify.applicationId')) {
+    if ($owner) {
         return $owner;
     }
 
-    $names = [(string) $labels->get('com.docker.compose.service'), (string) $labels->get('coolify.name')];
+    if ($type === 'application' && filled($labels->get('coolify.applicationId')) && ! filled($labels->get('coolify.applicationUuid'))) {
+        $names = [(string) $labels->get('com.docker.compose.service'), (string) $labels->get('coolify.name')];
+        $legacyOwner = $resources->first(fn ($resource) => collect($names)->contains(
+            fn (string $name) => filled($resource->uuid) && preg_match('/(?:^|-)'.preg_quote($resource->uuid, '/').'(?:-|$)/', $name) === 1
+        ));
+        if ($legacyOwner) {
+            return $legacyOwner;
+        }
+    }
 
-    return $resources->first(fn ($resource) => collect($names)->contains(
-        fn (string $name) => filled($resource->uuid) && preg_match('/(?:^|-)'.preg_quote($resource->uuid, '/').'(?:-|$)/', $name) === 1
-    ));
+    if ($type === 'application') {
+        return resolveHostCheckoutApplication($resources, $labels);
+    }
+
+    return null;
 }
 
 /**
@@ -283,7 +315,14 @@ function dockerPsByOwnerCommands(string $type, string $uuid, array $extraFilters
  */
 function containersOwnedBy(Server $server, string $type, Model $resource): Collection
 {
-    $output = instant_remote_process(dockerPsByOwnerCommands($type, $resource->uuid), $server);
+    $commands = dockerPsByOwnerCommands($type, $resource->uuid);
+    if ($type === 'application' && $resource instanceof Application) {
+        $checkoutPath = rtrim(trim((string) $resource->settings?->host_checkout_path), '/');
+        if ($checkoutPath !== '') {
+            $commands[] = 'docker ps -a --filter '.escapeshellarg("label=com.docker.compose.project.working_dir={$checkoutPath}").' --format '.escapeshellarg('{{json .}}');
+        }
+    }
+    $output = instant_remote_process($commands, $server);
 
     return format_docker_command_output_to_json($output)->filter()->unique('ID')->values();
 }

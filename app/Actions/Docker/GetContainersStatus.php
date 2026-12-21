@@ -159,7 +159,8 @@ class GetContainersStatus implements ShouldBeUnique
                 continue;
             }
             // Containers are matched by owner UUID; numeric ids differ between instances.
-            $isApplicationContainer = isContainerOfType($flatLabels, 'application');
+            $isApplicationContainer = isContainerOfType($flatLabels, 'application')
+                || resolveHostCheckoutApplication($this->applications, $flatLabels) !== null;
             $isServiceContainer = isContainerOfType($flatLabels, 'service');
             [$parentService, $serviceSubType, $serviceSubResource] = resolveServiceContainerOwner($services, $flatLabels);
             if ($isApplicationContainer) {
