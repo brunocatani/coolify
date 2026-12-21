@@ -174,7 +174,7 @@ class StartSentinel
         $server->sentinelHeartbeat(isReset: true);
         $server->forceFill(['sentinel_waiting_since' => now()])->save();
 
-        instant_remote_process([
+        $commands = [
             'docker rm -f coolify-sentinel || true',
             "mkdir -p $mountDir",
             ...self::trafficLogPreparationCommands($server),
@@ -190,9 +190,14 @@ class StartSentinel
                 "rm -f $envFile",
                 'trap - EXIT',
             ])),
-            "chown -R 9999:root $mountDir",
-            "chmod -R 700 $mountDir",
-        ], $server);
+        ];
+
+        if (! config('constants.ssh.no_sudo', false)) {
+            $commands[] = "chown -R 9999:root $mountDir";
+            $commands[] = "chmod -R 700 $mountDir";
+        }
+
+        instant_remote_process($commands, $server);
 
         $server->settings->is_sentinel_enabled = true;
         $server->settings->save();
