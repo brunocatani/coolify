@@ -47,16 +47,18 @@ class Init extends Command
             echo "Could not open the root setup window: {$e->getMessage()}\n";
         }
 
-        try {
-            $this->pullTemplatesFromCDN();
-        } catch (\Throwable $e) {
-            echo "Could not pull templates from CDN: {$e->getMessage()}\n";
-        }
+        if (! config('constants.coolify.disable_updates', true)) {
+            try {
+                $this->pullTemplatesFromCDN();
+            } catch (\Throwable $e) {
+                echo "Could not pull templates from CDN: {$e->getMessage()}\n";
+            }
 
-        try {
-            $this->pullChangelogFromGitHub();
-        } catch (\Throwable $e) {
-            echo "Could not changelogs from github: {$e->getMessage()}\n";
+            try {
+                $this->pullChangelogFromGitHub();
+            } catch (\Throwable $e) {
+                echo "Could not changelogs from github: {$e->getMessage()}\n";
+            }
         }
 
         try {
@@ -72,11 +74,19 @@ class Init extends Command
         $this->settings = instanceSettings();
         $this->servers = Server::all();
 
-        $do_not_track = data_get($this->settings, 'do_not_track', true);
-        if ($do_not_track == false) {
-            $this->sendAliveSignal();
+        if (! config('constants.coolify.disable_updates', true)) {
+            $do_not_track = data_get($this->settings, 'do_not_track', true);
+            if ($do_not_track == false) {
+                $this->sendAliveSignal();
+            }
+            get_public_ips();
+        } else {
+            $this->settings->update([
+                'is_auto_update_enabled' => false,
+                'do_not_track' => true,
+                'new_version_available' => false,
+            ]);
         }
-        get_public_ips();
 
         try {
             AutoUpdateNotifier::checkResult();

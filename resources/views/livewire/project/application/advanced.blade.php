@@ -109,6 +109,35 @@
                     </div>
                 </x-application.settings-subsection>
             @endif
+            <x-application.settings-subsection id="advanced-host-checkout-section" title="Host checkout & scheduled deploys"
+                helper="Deploy directly from an existing git checkout on the host and optionally schedule deployments.">
+                <form wire:submit="saveHostCheckoutSettings" class="flex flex-col gap-4">
+                    <x-unsaved-bar action="saveHostCheckoutSettings"
+                        targets="hostCheckoutPath,requiresManualMigration,scheduledDeployEnabled,scheduledDeployCron" />
+                    <div class="grid w-full gap-4 sm:grid-cols-2">
+                        <x-forms.input id="hostCheckoutPath" label="Host checkout path"
+                            placeholder="/home/ubuntu/services/atendia_systems/app_name"
+                            helper="When set, Coolify checks git status, pulls --ff-only, and runs docker compose directly in this directory without rewriting the compose file."
+                            canGate="update" :canResource="$application" />
+                        <x-forms.input id="scheduledDeployCron" label="Scheduled deploy cron"
+                            placeholder="0 4 * * *"
+                            helper="Standard 5-field cron expression in the instance timezone."
+                            canGate="update" :canResource="$application" />
+                        <x-forms.listbox id="requiresManualMigration" label="Manual migration or index guard"
+                            helper="Blocks scheduled deploys for apps that require explicit migration or index runs."
+                            :options="[
+                                ['value' => false, 'label' => 'No manual schema steps'],
+                                ['value' => true, 'label' => 'Requires manual migration/index run'],
+                            ]" :disabled="! $canUpdate" />
+                        <x-forms.listbox id="scheduledDeployEnabled" label="Scheduled deploys"
+                            helper="Queue automatic deploys on the cron schedule above when no manual migration guard is active."
+                            :options="[
+                                ['value' => false, 'label' => 'Disabled'],
+                                ['value' => true, 'label' => 'Enabled'],
+                            ]" :disabled="! $canUpdate || $requiresManualMigration" />
+                    </div>
+                </form>
+            </x-application.settings-subsection>
         </x-application.settings-section>
 
         <x-application.settings-section id="advanced-container-section" title="Container"

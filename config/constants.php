@@ -11,7 +11,8 @@ return [
         'version' => env('COOLIFY_VERSION') ?: $release['stable']['coolify'],
         'helper_version' => current($upstream['helper'])['version'],
         'self_hosted' => env('SELF_HOSTED', true),
-        'autoupdate' => env('AUTOUPDATE'),
+        'autoupdate' => env('AUTOUPDATE', false),
+        'disable_updates' => env('COOLIFY_DISABLE_UPDATES', true),
         'base_config_path' => env('BASE_CONFIG_PATH', '/data/coolify'),
         // Development only: Docker volumes that the testing-host server mounts at /data/coolify and /data/coolify/backups.
         // devHostDockerPath() uses them only for that server. The defaults are the legacy docker-compose.dev.yml names.
@@ -97,6 +98,7 @@ return [
     ],
 
     'ssh' => [
+        'no_sudo' => env('SSH_NO_SUDO', true),
         'mux_enabled' => env('MUX_ENABLED', env('SSH_MUX_ENABLED', true)),
         'mux_persist_time' => env('SSH_MUX_PERSIST_TIME', 3600),
         'mux_health_check_enabled' => env('SSH_MUX_HEALTH_CHECK_ENABLED', true),

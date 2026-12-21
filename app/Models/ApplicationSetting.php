@@ -69,6 +69,9 @@ class ApplicationSetting extends Model
 
     protected $attributes = [
         'is_image_scan_enabled' => true,
+        'is_auto_deploy_enabled' => false,
+        'scheduled_deploy_enabled' => false,
+        'requires_manual_migration' => false,
     ];
 
     protected $casts = [
@@ -111,6 +114,10 @@ class ApplicationSetting extends Model
         'image_builds_by_team' => 'boolean',
         'is_auto_cancel_queued_deployments_enabled' => 'boolean',
         'is_auto_cancel_building_deployments_enabled' => 'boolean',
+        'host_checkout_path' => 'string',
+        'scheduled_deploy_enabled' => 'boolean',
+        'scheduled_deploy_cron' => 'string',
+        'requires_manual_migration' => 'boolean',
     ];
 
     protected $fillable = [
@@ -161,6 +168,10 @@ class ApplicationSetting extends Model
         'rolling_update_drain_seconds',
         'is_auto_cancel_queued_deployments_enabled',
         'is_auto_cancel_building_deployments_enabled',
+        'host_checkout_path',
+        'scheduled_deploy_enabled',
+        'scheduled_deploy_cron',
+        'requires_manual_migration',
     ];
 
     /**

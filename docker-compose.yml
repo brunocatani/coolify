@@ -1,30 +1,98 @@
 services:
     coolify:
+        build:
+            context: .
+            dockerfile: docker/production/Dockerfile
+            args:
+                USER_ID: "${COOLIFY_UID:-1000}"
+                GROUP_ID: "${COOLIFY_GID:-1000}"
         container_name: coolify
         restart: always
         working_dir: /var/www/html
         extra_hosts:
             - host.docker.internal:host-gateway
+        volumes:
+            - type: bind
+              source: ./.env
+              target: /var/www/html/.env
+              read_only: true
+            - ./_data/ssh:/var/www/html/storage/app/ssh
+            - ./_data/applications:/var/www/html/storage/app/applications
+            - ./_data/databases:/var/www/html/storage/app/databases
+            - ./_data/services:/var/www/html/storage/app/services
+            - ./_data/backups:/var/www/html/storage/app/backups
+            - ./_data/images:/var/www/html/storage/app/images
+        environment:
+            - APP_ENV=${APP_ENV:-production}
+            - PHP_MEMORY_LIMIT=${PHP_MEMORY_LIMIT:-256M}
+            - PHP_FPM_PM_CONTROL=${PHP_FPM_PM_CONTROL:-dynamic}
+            - PHP_FPM_PM_START_SERVERS=${PHP_FPM_PM_START_SERVERS:-1}
+            - PHP_FPM_PM_MIN_SPARE_SERVERS=${PHP_FPM_PM_MIN_SPARE_SERVERS:-1}
+            - PHP_FPM_PM_MAX_SPARE_SERVERS=${PHP_FPM_PM_MAX_SPARE_SERVERS:-10}
+            - PUSHER_BACKEND_PORT=${PUSHER_BACKEND_PORT:-6001}
+        env_file:
+            - ./.env
+        ports:
+            - "${COOLIFY_BIND_IP:-10.66.0.1}:${APP_PORT:-8010}:8080"
+            - "${COOLIFY_BIND_IP:-10.66.0.1}:${REVERB_PORT:-6001}:6001"
+            - "${COOLIFY_BIND_IP:-10.66.0.1}:${TERMINAL_PORT:-6002}:6002"
         expose:
+            - "8080"
             - "6001"
             - "6002"
         networks:
-            - coolify
+            coolify:
+                aliases:
+                    - coolify-realtime
+        healthcheck:
+            test: curl --fail http://127.0.0.1:8080/api/health && curl --fail http://127.0.0.1:${PUSHER_BACKEND_PORT:-6001}/up || exit 1
+            interval: 10s
+            retries: 12
+            start_period: 1m
+            timeout: 2s
         depends_on:
-            - postgres
-            - redis
+            postgres:
+                condition: service_healthy
+            redis:
+                condition: service_healthy
     postgres:
         image: postgres:15-alpine
         container_name: coolify-db
         restart: always
+        volumes:
+            - coolify-db:/var/lib/postgresql/data
+        environment:
+            POSTGRES_USER: "${DB_USERNAME:-coolify}"
+            POSTGRES_PASSWORD: "${DB_PASSWORD}"
+            POSTGRES_DB: "${DB_DATABASE:-coolify}"
+        healthcheck:
+            test: ["CMD", "pg_isready", "-U", "${DB_USERNAME:-coolify}", "-d", "${DB_DATABASE:-coolify}"]
+            interval: 5s
+            retries: 10
+            timeout: 2s
         networks:
             - coolify
     redis:
         image: redis:7-alpine
         container_name: coolify-redis
         restart: always
+        command: redis-server --save 20 1 --loglevel warning --requirepass ${REDIS_PASSWORD}
+        environment:
+            REDIS_PASSWORD: "${REDIS_PASSWORD}"
+        volumes:
+            - coolify-redis:/data
+        healthcheck:
+            test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "-e", "ping"]
+            interval: 5s
+            retries: 10
+            timeout: 2s
         networks:
             - coolify
+volumes:
+    coolify-db:
+        name: coolify-db
+    coolify-redis:
+        name: coolify-redis
 networks:
     coolify:
         name: coolify

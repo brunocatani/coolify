@@ -83,7 +83,9 @@ use Symfony\Component\Yaml\Yaml;
 
 function base_configuration_dir(): string
 {
-    return '/data/coolify';
+    $configured = rtrim((string) config('constants.coolify.base_config_path', '/data/coolify'), '/');
+
+    return $configured !== '' ? $configured : '/data/coolify';
 }
 
 /**

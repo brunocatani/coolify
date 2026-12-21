@@ -26,6 +26,10 @@ class UpdateCoolify
 
     public function handle($manual_update = false)
     {
+        if (config('constants.coolify.disable_updates', true)) {
+            return;
+        }
+
         if (isDev()) {
             $this->backupDatabase();
             Sleep::for(10)->seconds();

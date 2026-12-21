@@ -36,7 +36,19 @@ class Advanced extends Component
     public bool $isGitShallowCloneEnabled = false;
 
     #[Validate(['boolean'])]
-    public bool $isAutoDeployEnabled = true;
+    public bool $isAutoDeployEnabled = false;
+
+    #[Validate(['nullable', 'string', 'max:512'])]
+    public ?string $hostCheckoutPath = null;
+
+    #[Validate(['boolean'])]
+    public bool $requiresManualMigration = false;
+
+    #[Validate(['boolean'])]
+    public bool $scheduledDeployEnabled = false;
+
+    #[Validate(['nullable', 'string', 'max:100'])]
+    public ?string $scheduledDeployCron = null;
 
     #[Validate(['boolean'])]
     public bool $isAutoCancelQueuedDeploymentsEnabled = true;
@@ -156,6 +168,10 @@ class Advanced extends Component
             $this->application->settings->inject_build_args_to_dockerfile = $this->injectBuildArgsToDockerfile;
             $this->application->settings->include_source_commit_in_build = $this->includeSourceCommitInBuild;
             $this->application->settings->include_network_hosts_in_build = $this->includeNetworkHostsInBuild;
+            $this->application->settings->host_checkout_path = filled($this->hostCheckoutPath) ? trim($this->hostCheckoutPath) : null;
+            $this->application->settings->requires_manual_migration = $this->requiresManualMigration;
+            $this->application->settings->scheduled_deploy_enabled = $this->requiresManualMigration ? false : $this->scheduledDeployEnabled;
+            $this->application->settings->scheduled_deploy_cron = filled($this->scheduledDeployCron) ? trim($this->scheduledDeployCron) : null;
             $changedFields = array_keys($this->application->settings->getDirty());
             $this->application->settings->save();
             $this->auditSettingsUpdate($changedFields);
@@ -187,6 +203,10 @@ class Advanced extends Component
             $this->injectBuildArgsToDockerfile = $this->application->settings->inject_build_args_to_dockerfile ?? true;
             $this->includeSourceCommitInBuild = $this->application->settings->include_source_commit_in_build ?? false;
             $this->includeNetworkHostsInBuild = $this->application->settings->include_network_hosts_in_build ?? true;
+            $this->hostCheckoutPath = $this->application->settings->host_checkout_path;
+            $this->requiresManualMigration = (bool) ($this->application->settings->requires_manual_migration ?? false);
+            $this->scheduledDeployEnabled = (bool) ($this->application->settings->scheduled_deploy_enabled ?? false);
+            $this->scheduledDeployCron = $this->application->settings->scheduled_deploy_cron;
             $this->maxRestartCount = $this->application->max_restart_count ?? 0;
         }
 
@@ -487,6 +507,42 @@ class Advanced extends Component
             $this->dispatch('success', 'Rolling update drain time updated.');
         } catch (ValidationException $e) {
             throw $e;
+        } catch (\Throwable $e) {
+            return handleError($e, $this);
+        }
+    }
+
+    public function saveHostCheckoutSettings()
+    {
+        try {
+            $this->authorize('update', $this->application);
+
+            $path = filled($this->hostCheckoutPath) ? rtrim(trim($this->hostCheckoutPath), '/') : null;
+            if ($path !== null && (! str_starts_with($path, '/') || str_contains($path, '..') || ! preg_match('/\A\/[A-Za-z0-9._\/-]+\z/', $path))) {
+                $this->dispatch('error', 'Host checkout path must be an absolute path without "..".');
+
+                return;
+            }
+
+            if ($this->requiresManualMigration && $this->scheduledDeployEnabled) {
+                $this->scheduledDeployEnabled = false;
+                $this->dispatch('error', 'Scheduled deploys cannot run on applications requiring manual migration or index runs.');
+
+                return;
+            }
+
+            $cron = filled($this->scheduledDeployCron) ? trim($this->scheduledDeployCron) : null;
+            if ($this->scheduledDeployEnabled && ($cron === null || ! validate_cron_expression($cron))) {
+                $this->dispatch('error', 'Enter a valid cron expression (for example: 0 4 * * *).');
+
+                return;
+            }
+
+            $this->hostCheckoutPath = $path;
+            $this->scheduledDeployCron = $cron;
+            $this->syncData(true);
+            $this->dispatch('success', 'Host checkout and scheduled deploy settings saved.');
+            $this->dispatch('configurationChanged');
         } catch (\Throwable $e) {
             return handleError($e, $this);
         }

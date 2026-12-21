@@ -124,7 +124,7 @@ class ProductionSeeder extends Seeder
                     'private_key_id' => 0,
                 ];
                 $server_details['proxy'] = ServerMetadata::from([
-                    'type' => ProxyTypes::TRAEFIK->value,
+                    'type' => ProxyTypes::NONE->value,
                     'status' => ProxyStatus::EXITED->value,
                     'last_saved_settings' => null,
                     'last_applied_settings' => null,
@@ -132,17 +132,20 @@ class ProductionSeeder extends Seeder
                 $server = Server::create($server_details);
                 $server->settings->is_reachable = true;
                 $server->settings->is_usable = true;
+                $server->settings->is_sentinel_enabled = true;
+                $server->settings->is_metrics_enabled = true;
                 $server->settings->save();
-                StartProxy::dispatch($server);
                 CheckAndStartSentinelJob::dispatch($server);
             } else {
                 $server = Server::find(0);
                 $server->settings->is_reachable = true;
                 $server->settings->is_usable = true;
                 $server->settings->save();
-                $shouldStart = CheckProxy::run($server);
-                if ($shouldStart) {
-                    StartProxy::dispatch($server);
+                if ($server->proxyType() !== ProxyTypes::NONE->value) {
+                    $shouldStart = CheckProxy::run($server);
+                    if ($shouldStart) {
+                        StartProxy::dispatch($server);
+                    }
                 }
                 if ($server->isSentinelEnabled()) {
                     CheckAndStartSentinelJob::dispatch($server);
@@ -159,7 +162,9 @@ class ProductionSeeder extends Seeder
             }
         }
 
-        get_public_ips();
+        if (! config('constants.coolify.disable_updates', true)) {
+            get_public_ips();
+        }
 
         $this->call(OauthSettingSeeder::class);
         $this->call(PopulateSshKeysDirectorySeeder::class);

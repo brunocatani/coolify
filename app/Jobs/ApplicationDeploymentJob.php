@@ -587,8 +587,10 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
             }
 
             try {
-                $this->application_deployment_queue->addLogEntry("Gracefully shutting down build container: {$this->deployment_uuid}");
-                $this->graceful_shutdown_container($this->deployment_uuid, skipRemove: true);
+                if (! $this->isHostCheckoutDeployment()) {
+                    $this->application_deployment_queue->addLogEntry("Gracefully shutting down build container: {$this->deployment_uuid}");
+                    $this->graceful_shutdown_container($this->deployment_uuid, skipRemove: true);
+                }
             } catch (Exception $e) {
                 // Log but don't fail - container cleanup errors are expected when container is already gone
                 \Log::warning('Failed to shutdown container '.$this->deployment_uuid.': '.$e->getMessage());
@@ -738,12 +740,20 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
         }
     }
 
+    private function isHostCheckoutDeployment(): bool
+    {
+        return $this->pull_request_id === 0
+            && filled($this->application->settings?->host_checkout_path);
+    }
+
     private function decide_what_to_do()
     {
         if ($this->restart_only) {
             $this->just_restart();
 
             return;
+        } elseif ($this->isHostCheckoutDeployment()) {
+            $this->deploy_host_checkout();
         } elseif ($this->application->build_pack === 'dockerimage') {
             $this->deploy_dockerimage_buildpack();
         } elseif ($this->pull_request_id !== 0) {
@@ -807,6 +817,62 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
 
         $this->imageScan()->dispatchScanAfterStart();
         $this->imageScan()->refreshSecurity();
+    }
+
+    private function deploy_host_checkout(): void
+    {
+        $checkoutPath = rtrim(trim((string) $this->application->settings->host_checkout_path), '/');
+        if ($checkoutPath === '' || ! str_starts_with($checkoutPath, '/') || str_contains($checkoutPath, '..') || ! preg_match('/\A\/[A-Za-z0-9._\/-]+\z/', $checkoutPath)) {
+            throw new DeploymentException("Invalid host checkout path: {$checkoutPath}");
+        }
+
+        $composeLocation = ltrim(trim((string) ($this->application->docker_compose_location ?: 'docker-compose.yml')), '/');
+        if ($composeLocation === '' || str_contains($composeLocation, '..') || ! preg_match('/\A[A-Za-z0-9._\/-]+\z/', $composeLocation)) {
+            throw new DeploymentException("Invalid compose file path: {$composeLocation}");
+        }
+
+        $safePath = escapeshellarg($checkoutPath);
+        $safeCompose = escapeshellarg($composeLocation);
+
+        $this->application_deployment_queue->addLogEntry("Starting host-checkout deployment of {$this->application->name} from {$checkoutPath} on {$this->server->name}.");
+
+        $gitCommands = [
+            ["test -d {$safePath}/.git || (echo 'Missing git repository at {$checkoutPath}' >&2 && exit 1)"],
+            ["test -f {$safePath}/{$safeCompose} || (echo 'Missing compose file {$composeLocation} in {$checkoutPath}' >&2 && exit 1)"],
+            ["DIRTY=\$(git -C {$safePath} status --porcelain --untracked-files=no); if [ -n \"\$DIRTY\" ]; then echo 'Refusing deploy: dirty tracked files in {$checkoutPath}:' >&2; echo \"\$DIRTY\" >&2; exit 1; fi"],
+        ];
+
+        if ($this->rollback && filled($this->commit) && $this->commit !== 'HEAD') {
+            if (! preg_match('/\A[0-9a-fA-F]{7,40}\z/', (string) $this->commit)) {
+                throw new DeploymentException("Invalid rollback commit SHA: {$this->commit}");
+            }
+            $safeCommit = escapeshellarg((string) $this->commit);
+            $gitCommands[] = ["git -C {$safePath} fetch --all --prune && git -C {$safePath} checkout {$safeCommit}"];
+        } else {
+            $gitCommands[] = ["git -C {$safePath} pull --ff-only"];
+        }
+
+        $this->execute_remote_command(...$gitCommands);
+
+        $headSha = trim((string) instant_remote_process(["git -C {$safePath} rev-parse HEAD"], $this->server, false));
+        if ($headSha !== '') {
+            $this->application_deployment_queue->update([
+                'commit' => $headSha,
+            ]);
+            $this->application_deployment_queue->addLogEntry("Deploying commit {$headSha} with {$composeLocation}.");
+        }
+
+        $composeCommands = $this->force_rebuild
+            ? [
+                ["cd {$safePath} && docker compose -f {$safeCompose} build --no-cache"],
+                ["cd {$safePath} && docker compose -f {$safeCompose} up -d"],
+            ]
+            : [
+                ["cd {$safePath} && docker compose -f {$safeCompose} up -d --build"],
+            ];
+
+        $this->execute_remote_command(...$composeCommands);
+        $this->application_deployment_queue->addLogEntry("Host-checkout deployment finished for {$this->application->name}.");
     }
 
     private function deploy_simple_dockerfile()

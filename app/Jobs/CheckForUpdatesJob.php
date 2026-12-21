@@ -29,7 +29,7 @@ class CheckForUpdatesJob implements ShouldBeEncrypted, ShouldQueue
     public function handle(): bool
     {
         try {
-            if (isDev() || isCloud()) {
+            if (isDev() || isCloud() || config('constants.coolify.disable_updates', true)) {
                 return false;
             }
             AutoUpdateNotifier::checkResult();

@@ -2898,6 +2898,10 @@ $siteAddress {
 
     public function isNonRoot()
     {
+        if (config('constants.ssh.no_sudo', false)) {
+            return false;
+        }
+
         if ($this->user instanceof Stringable) {
             return $this->user->value() !== 'root';
         }
